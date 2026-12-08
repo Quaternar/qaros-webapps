@@ -218,7 +218,7 @@ def _main(argv: list[str]) -> int:
     build.add_argument("--config", type=Path, default=ROOT / "release.json", help="repository and minQarosVersion (release.json)")
     build.add_argument("--public-key", type=Path, help="public half of the signing key (PEM): packages and index are verified against it")
     build.add_argument("--key-vault", help="Azure Key Vault holding the signing key (EC P-384): sign the index (ES384)")
-    build.add_argument("--key-name", default="qaros-release", help="key name in --key-vault (default: qaros-release)")
+    build.add_argument("--key-name", default="qaros-release-p384", help="key name in --key-vault (default: qaros-release-p384, EC P-384)")
     build.add_argument("--private-key", type=Path, help="local PEM private key (P-384 or ML-DSA-87) instead of Key Vault (test runs only)")
     build.add_argument("--signer", default=qarapp.DEFAULT_SIGNER)
 

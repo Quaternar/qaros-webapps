@@ -17,7 +17,7 @@ name: Release
 #   AZURE_SUBSCRIPTION_ID     optional
 #   QAROS_RELEASE_KEY_VAULT   Key Vault holding the release key (the identity needs keys/sign,
 #                             e.g. the "Key Vault Crypto User" role on the key)
-#   QAROS_RELEASE_KEY_NAME    key name, default qaros-release
+#   QAROS_RELEASE_KEY_NAME    key name, default qaros-release-p384 (EC P-384)
 #   QAROS_RELEASE_PUBLIC_KEY  the key's public half (PEM text), the key QAROS pins
 
 on:
@@ -46,7 +46,7 @@ jobs:
       id-token: write
     env:
       KEY_VAULT: ${{ vars.QAROS_RELEASE_KEY_VAULT }}
-      KEY_NAME: ${{ vars.QAROS_RELEASE_KEY_NAME || 'qaros-release' }}
+      KEY_NAME: ${{ vars.QAROS_RELEASE_KEY_NAME || 'qaros-release-p384' }}
     steps:
       - name: Checkout (with tags)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

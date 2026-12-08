@@ -133,7 +133,7 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", default=[], metavar="NAME", help="build only these adaptation folders")
     parser.add_argument("--public-key", type=Path, help="public half of the signing key (PEM); packages are verified against it")
     parser.add_argument("--key-vault", help="Azure Key Vault holding the signing key")
-    parser.add_argument("--key-name", default="qaros-release", help="key name in --key-vault (default: qaros-release)")
+    parser.add_argument("--key-name", default="qaros-release-p384", help="key name in --key-vault (default: qaros-release-p384, EC P-384)")
     parser.add_argument("--private-key", type=Path, help="local PEM private key instead of Key Vault (test runs only)")
     parser.add_argument("--signer", default=qarapp.DEFAULT_SIGNER, help="signer name (default: Quaternar)")
     parser.add_argument("--tool", type=Path, help="qar-adaptation-tool executable: also verify every package with it")
