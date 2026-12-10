@@ -2,8 +2,9 @@
 """The checks CI runs, in one place; the workflows only check out and call this.
 
     ci.py kit-ref [--github-output FILE]
-        The Quaternar/qaros ref holding the adaptation kit to check against: the tag
-        v<minQarosVersion> (release.json) when it exists, else the default branch (an empty ref).
+        The Quaternar/qaros ref holding the adaptation kit to check against: in a pull request,
+        the qaros branch of the same name when it exists (paired changes); else the tag
+        v<minQarosVersion> (release.json) when it exists; else the default branch (an empty ref).
         Prints which, and with --github-output appends `ref=<ref>`.
 
     ci.py check [--kit DIR] [--no-versions]
@@ -36,15 +37,33 @@ def min_qaros_version(root: Path = ROOT) -> str:
     return json.loads((root / "release.json").read_text(encoding="utf-8"))["minQarosVersion"]
 
 
-def kit_ref(repository: str = KIT_REPOSITORY, version: str | None = None) -> tuple[str, str]:
-    """(ref, explanation): `v<version>` when that tag exists in `repository`, else "" (default branch)."""
-    tag = f"v{version or min_qaros_version()}"
-    listed = subprocess.run(
-        ["git", "ls-remote", "--tags", repository, f"refs/tags/{tag}"], capture_output=True, text=True, check=False
-    )
+def _ls_remote(repository: str, ref: str) -> bool:
+    """True when `ref` (refs/heads/... or refs/tags/...) exists in `repository`."""
+    listed = subprocess.run(["git", "ls-remote", repository, ref], capture_output=True, text=True, check=False)
     if listed.returncode != 0:
         raise RuntimeError(f"git ls-remote {repository} failed: {listed.stderr.strip()}")
-    if listed.stdout.strip():
+    return bool(listed.stdout.strip())
+
+
+def kit_ref(
+    repository: str = KIT_REPOSITORY,
+    version: str | None = None,
+    pull_request_branch: str | None = None,
+    exists=_ls_remote,
+) -> tuple[str, str]:
+    """(ref, explanation) of the kit to check against, first match wins:
+
+    1. a pull request's own branch name, when `repository` has a branch of that name: a change
+       that needs a kit change is checked against that kit change, before either is merged;
+    2. the tag `v<version>` (minQarosVersion);
+    3. "" (the default branch).
+    """
+    if pull_request_branch is None:
+        pull_request_branch = os.environ.get("GITHUB_HEAD_REF", "")
+    if pull_request_branch and exists(repository, f"refs/heads/{pull_request_branch}"):
+        return pull_request_branch, f"adaptation kit: {repository} at branch {pull_request_branch} (same as this pull request)"
+    tag = f"v{version or min_qaros_version()}"
+    if exists(repository, f"refs/tags/{tag}"):
         return tag, f"adaptation kit: {repository} at tag {tag}"
     return "", f"adaptation kit: {repository} has no tag {tag} yet; using its default branch"
 

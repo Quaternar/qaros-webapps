@@ -175,7 +175,9 @@ the adaptation tests. Run with `python -I`.
 
 The scripts find the kit with `--kit <dir>`, else the environment variable `QAROS_ADAPTATION_KIT`,
 else `.qaros/adaptation-kit` (a checkout of Quaternar/qaros in this folder, ignored by git; CI puts
-it there). CI checks out the tag `v<minQarosVersion>` of `release.json`, or the default branch
+it there). In a pull request whose branch name also exists in Quaternar/qaros, CI checks out that
+qaros branch, so a change that needs a kit change is checked against it before either is merged.
+Otherwise CI checks out the tag `v<minQarosVersion>` of `release.json`, or the default branch
 while that tag does not exist yet (`scripts/ci.py kit-ref` says which).
 
 ```

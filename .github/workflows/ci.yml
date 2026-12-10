@@ -21,7 +21,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Adaptation kit ref (tag v<minQarosVersion>, else the default branch)
+      - name: Adaptation kit ref (same-named qaros branch in a pull request, else tag v<minQarosVersion>, else the default branch)
         id: kit
         run: python3 -I scripts/ci.py kit-ref --github-output "$GITHUB_OUTPUT"
 
