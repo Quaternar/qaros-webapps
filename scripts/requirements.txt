@@ -1,0 +1,3 @@
+# Python packages the tooling needs beyond the standard library (CI installs them into a venv).
+# ES384 / ML-DSA-87 signing and verification in the adaptation kit.
+cryptography>=47

@@ -28,15 +28,20 @@ import check_versions  # noqa: E402
 import make_index  # noqa: E402
 from qaros_adaptation import qarapp  # noqa: E402
 
-KEY = qarapp.SigningKey(0x1F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C5B6A7988)
-OTHER_KEY = qarapp.SigningKey(0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF)
+from cryptography.hazmat.primitives import hashes  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec, utils  # noqa: E402
+
+# Fixed ECDSA P-384 test keys (ES384, the release algorithm), never trusted by a QAROS build.
+KEY = qarapp.SigningKey(ec.derive_private_key(0x1F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C5B6A7988, ec.SECP384R1()))
+OTHER_KEY = qarapp.SigningKey(ec.derive_private_key(0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF, ec.SECP384R1()))
 TRUSTED = [("Quaternar", KEY.public_der)]
 
 
 def raw_key_vault_signature(digest: bytes) -> str:
-    """What `az keyvault key sign --algorithm ES256` answers: base64url raw r||s, no padding."""
-    r, s = qarapp.signature_from_der(KEY.sign(digest))
-    return base64.urlsafe_b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode().rstrip("=")
+    """What `az keyvault key sign --algorithm ES384` answers for a SHA-384 digest: base64url raw
+    r||s (48 bytes each), no padding."""
+    r, s = utils.decode_dss_signature(KEY.key.sign(digest, ec.ECDSA(utils.Prehashed(hashes.SHA384()))))
+    return base64.urlsafe_b64encode(r.to_bytes(48, "big") + s.to_bytes(48, "big")).decode().rstrip("=")
 
 
 def profile_version(name: str) -> str:
@@ -72,7 +77,7 @@ class BuildPackagesTests(Scratch):
 
     def test_signed_packages_verify_and_are_deterministic(self) -> None:
         private = self.dir / "test.key.pem"
-        private.write_text(qarapp.private_key_pem(KEY.scalar), encoding="ascii")
+        private.write_text(qarapp.private_key_pem(KEY), encoding="ascii")
         first = self.run_build("--out", str(self.dir / "a"), "--private-key", str(private), "--keep-staging")
         self.assertEqual(first.returncode, 0, first.stderr)
         second = self.run_build("--out", str(self.dir / "b"), "--private-key", str(private))
@@ -220,7 +225,7 @@ class IndexTests(Scratch):
     def test_index_matches_schema_fields(self) -> None:
         out = self.build_packages(None)
         index = make_index.build_index(out, "2026.11.14.1", make_index.load_config(ROOT / "release.json"), None)
-        index = make_index.attach(index, "Quaternar", KEY.public_der, KEY.sign(make_index.index_digest(index)))
+        index = make_index.attach(index, "Quaternar", KEY.public_der, KEY.sign(make_index.index_signing_input(index)))
         schema = json.loads((ROOT / "schemas/webapps-index.schema.json").read_text(encoding="utf-8"))
         self.assertTrue(set(schema["required"]) <= set(index) <= set(schema["properties"]))
         entry_schema = schema["$defs"]["adaptation"]
@@ -228,6 +233,31 @@ class IndexTests(Scratch):
             self.assertTrue(set(entry_schema["required"]) <= set(entry) <= set(entry_schema["properties"]))
         signature_schema = schema["$defs"]["signature"]
         self.assertEqual(set(index["signature"]), set(signature_schema["properties"]))
+        self.assertIn(index["signature"]["algorithm"], signature_schema["properties"]["algorithm"]["enum"])
+
+    def test_an_ml_dsa_87_index_verifies_and_a_p256_one_is_refused(self) -> None:
+        out = self.build_packages(None)
+        index = make_index.build_index(out, "2026.11.14.1", make_index.load_config(ROOT / "release.json"), None)
+        ml_dsa = qarapp.keygen(qarapp.ALGORITHM_ML_DSA_87)
+        signed = make_index.attach(index, "Quaternar", ml_dsa.public_der, ml_dsa.sign(make_index.index_signing_input(index)))
+        self.assertEqual(signed["signature"]["algorithm"], "ML-DSA-87")
+        self.assertIn("signed by Quaternar", make_index.verify_index(signed, [("Quaternar", ml_dsa.public_der)], None, True))
+
+        p256 = ec.generate_private_key(ec.SECP256R1())
+        from cryptography.hazmat.primitives import serialization
+
+        p256_der = p256.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        with self.assertRaises(qarapp.PackageError):
+            make_index.attach(index, "Quaternar", p256_der, p256.sign(make_index.index_signing_input(index), ec.ECDSA(hashes.SHA256())))
+        forged = json.loads(json.dumps(signed))
+        forged["signature"].update(
+            algorithm="ES384",
+            publicKey=base64.b64encode(p256_der).decode("ascii"),
+            keyId=qarapp.key_id(p256_der),
+            value=base64.b64encode(p256.sign(make_index.index_signing_input(index), ec.ECDSA(hashes.SHA384()))).decode("ascii"),
+        )
+        with self.assertRaises(make_index.IndexFailure):
+            make_index.verify_index(forged, None, None, True)
 
 
 if __name__ == "__main__":

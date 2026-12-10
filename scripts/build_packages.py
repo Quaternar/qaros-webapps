@@ -9,8 +9,9 @@ steps as `qaros-adaptation package`). For every folder under adaptations/ (or th
   2. copies it to a staging folder (the repository is never written), leaving out `test/`,
   3. writes the file manifest (`Files`) into the copy's profile.json,
   4. signs it when a key is given:
-       --key-vault: digest -> `az keyvault key sign --algorithm ES256` -> attach (release builds),
-       --private-key: a local PEM key (test runs only; never commit one),
+       --key-vault: SHA-384 digest -> `az keyvault key sign --algorithm ES384` -> attach, signed
+         ES384 with the EC P-384 release key (release builds),
+       --private-key: a local PEM key, P-384 (ES384) or ML-DSA-87 (test runs only; never commit one),
   5. writes <out>/<id>-<version>.qarapp and reads it back as QAROS imports it (files, manifest,
      signature against --public-key); with --tool also with qar-adaptation-tool
      (`verify <package> <public.pem>`).
@@ -132,7 +133,7 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", default=[], metavar="NAME", help="build only these adaptation folders")
     parser.add_argument("--public-key", type=Path, help="public half of the signing key (PEM); packages are verified against it")
     parser.add_argument("--key-vault", help="Azure Key Vault holding the signing key")
-    parser.add_argument("--key-name", default="qaros-release", help="key name in --key-vault (default: qaros-release)")
+    parser.add_argument("--key-name", default="qaros-release-p384", help="key name in --key-vault (default: qaros-release-p384, EC P-384)")
     parser.add_argument("--private-key", type=Path, help="local PEM private key instead of Key Vault (test runs only)")
     parser.add_argument("--signer", default=qarapp.DEFAULT_SIGNER, help="signer name (default: Quaternar)")
     parser.add_argument("--tool", type=Path, help="qar-adaptation-tool executable: also verify every package with it")

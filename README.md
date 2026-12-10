@@ -106,9 +106,9 @@ Every merge to `main` that changes an adaptation publishes a release (several a 
 1. tooling tests, `qaros-adaptation check` and `test` on every adaptation (against the kit, see
    below), version check;
 2. one package per adaptation: `<id>-<version>.qarapp`;
-3. when signing is configured: each package signed with the QAROS release key, held in Azure Key
-   Vault (the build hands the package digest to `az keyvault key sign --algorithm ES256` and
-   attaches the answer);
+3. when signing is configured: each package signed with the QAROS release key, an EC P-384 key held
+   in Azure Key Vault (the build hands the package's SHA-384 digest to
+   `az keyvault key sign --algorithm ES384` and attaches the answer);
 4. `webapps-index.json` written, and signed with the same key when signing is configured;
 5. everything verified (against the public key when signed), then published as release
    `YYYY.MM.DD.N` (UTC date, N counting from 1 per day), marked latest. Tags are made by CI only.
@@ -153,16 +153,20 @@ adaptation/...           exactly the files Files lists
   `{"Path": ..., "Sha256": <lower-case hex>}`. Paths are relative, `/`-separated, at most 512
   bytes, with only `A-Z a-z 0-9 . _ - ~ + @ ( ) ! ,` per segment.
 - `Signature`: `{"Signer": "Quaternar", "KeyId": <hex SHA-256 of the DER public key>,
-  "PublicKey": <base64 DER SubjectPublicKeyInfo>, "Algorithm": "ECDSA-P256-SHA256",
-  "Value": <base64 DER signature>}` over
-  `SHA-256("QAROS-ADAPTATION-SIGNATURE-V1" NUL canonical(profile.json without Signature))`,
+  "PublicKey": <base64 DER SubjectPublicKeyInfo>, "Algorithm": "ES384" | "ML-DSA-87",
+  "Value": <base64 signature>}` over the bytes
+  `"QAROS-ADAPTATION-SIGNATURE-V1" NUL canonical(profile.json without Signature)`,
   canonical meaning sorted keys, no whitespace, UTF-8. Through `Files` it covers every file.
+  - `Algorithm` names how `Value` was made, and a verifier needs it and the key to agree:
+    `ES384` is ECDSA P-384 over the SHA-384 of those bytes, DER (the only algorithm a release
+    produces), `ML-DSA-87` pure ML-DSA-87 over the bytes themselves (verified; local keys only
+    until Azure Key Vault supports it). ECDSA P-256 (`ECDSA-P256-SHA256`) is refused.
 - Entries are deflated, in manifest order, dated 1980-01-01: the same folder gives the same bytes.
 
 The index (`schemas/webapps-index.schema.json`) lists per adaptation `id`, `version`, `asset`,
 `url`, `release`, `sha256`, `size`, `formatVersion`, `minQarosVersion` and `signed`. Its `signature`
-block (same fields, lower camel case) covers
-`SHA-256("QAROS-WEBAPPS-INDEX-SIGNATURE-V1" NUL canonical(index without signature))`.
+block (same fields, lower camel case, `algorithm` `ES384` or `ML-DSA-87` as above) covers the bytes
+`"QAROS-WEBAPPS-INDEX-SIGNATURE-V1" NUL canonical(index without signature)`.
 
 ## Tooling
 
@@ -171,8 +175,15 @@ the adaptation tests. Run with `python -I`.
 
 The scripts find the kit with `--kit <dir>`, else the environment variable `QAROS_ADAPTATION_KIT`,
 else `.qaros/adaptation-kit` (a checkout of Quaternar/qaros in this folder, ignored by git; CI puts
-it there). CI checks out the tag `v<minQarosVersion>` of `release.json`, or the default branch
+it there). In a pull request whose branch name also exists in Quaternar/qaros, CI checks out that
+qaros branch, so a change that needs a kit change is checked against it before either is merged.
+Otherwise CI checks out the tag `v<minQarosVersion>` of `release.json`, or the default branch
 while that tag does not exist yet (`scripts/ci.py kit-ref` says which).
+
+Signing and verifying (ES384, ML-DSA-87) need the Python packages in `scripts/requirements.txt`
+(`cryptography` 47 or newer); CI installs them into a virtual environment. Locally:
+`python -m venv .venv`, then `.venv/bin/pip install -r scripts/requirements.txt` (on Windows
+`.venv\Scripts\pip`), and run the scripts with that Python.
 
 ```
 git clone https://github.com/Quaternar/qaros .qaros      the kit, where the scripts look by default

@@ -7,22 +7,26 @@ release.json). QAROS fetches it from the fixed address
 
     https://github.com/Quaternar/qaros-webapps/releases/latest/download/webapps-index.json
 
-Its `signature` block is an ECDSA P-256 / SHA-256 signature by the QAROS release key over
+Its `signature` block is a signature by the QAROS release key over the bytes
 
-    SHA-256("QAROS-WEBAPPS-INDEX-SIGNATURE-V1" NUL canonical(index without "signature"))
+    "QAROS-WEBAPPS-INDEX-SIGNATURE-V1" NUL canonical(index without "signature")
 
 (canonical: sorted keys, no whitespace, UTF-8), the same construction as an adaptation's signature.
+Its `algorithm` is `ES384` (ECDSA P-384 over SHA-384 of those bytes, DER; the only algorithm a
+release produces, signed in Azure Key Vault with `az keyvault key sign --algorithm ES384` over the
+SHA-384 digest) or `ML-DSA-87` (verified; local keys only until the signing service supports it).
+ECDSA P-256 is refused.
 
     make_index.py build --packages out --release 2026.11.14.1 --out out/webapps-index.json \\
         [--public-key release.pub.pem (--key-vault <vault> [--key-name qaros-release] | --private-key test.pem)]
-    make_index.py digest out/webapps-index.json                 base64 digest for `az keyvault key sign`
+    make_index.py digest out/webapps-index.json                 base64 SHA-384 for `az keyvault key sign --algorithm ES384`
     make_index.py attach out/webapps-index.json --public-key release.pub.pem --signature-file index.sig
     make_index.py verify out/webapps-index.json [--public-key release.pub.pem] [--packages out] [--require-signature]
 
-`attach` takes a detached signature (base64 or base64url, raw r||s as Key Vault answers it, or DER)
-made elsewhere over the `digest` output. Standard library plus the QAROS adaptation kit's
-`qaros_adaptation.qarapp`; `--kit <dir>` anywhere on the command line picks the kit (see
-scripts/kitpath.py).
+`attach` takes a detached ES384 signature (base64 or base64url, raw r||s as Key Vault answers it, or
+DER) made elsewhere over the `digest` output. Needs the QAROS adaptation kit's
+`qaros_adaptation.qarapp` and, to sign or verify, the `cryptography` package (47 or newer);
+`--kit <dir>` anywhere on the command line picks the kit (see scripts/kitpath.py).
 """
 
 from __future__ import annotations
@@ -54,9 +58,15 @@ class IndexFailure(RuntimeError):
     """The index is invalid or does not verify."""
 
 
-def index_digest(index: dict) -> bytes:
+def index_signing_input(index: dict) -> bytes:
+    """The bytes the index signature covers."""
     body = {key: value for key, value in index.items() if key != "signature"}
-    return hashlib.sha256(INDEX_DOMAIN_TAG + b"\0" + qarapp.canonical_json(body)).digest()
+    return INDEX_DOMAIN_TAG + b"\0" + qarapp.canonical_json(body)
+
+
+def index_digest(index: dict) -> bytes:
+    """SHA-384 of the signed bytes: what an external ES384 signer (Azure Key Vault) signs."""
+    return hashlib.sha384(index_signing_input(index)).digest()
 
 
 def write_index(path: Path, index: dict) -> None:
@@ -68,9 +78,9 @@ def read_index(path: Path) -> dict:
     return qarapp.parse_json_object(path.read_bytes(), str(path))
 
 
-def signature_block(signer: str, public_der: bytes, value_der: bytes) -> dict:
+def signature_block(signer: str, public_der: bytes, value_der: bytes, algorithm: str) -> dict:
     return {
-        "algorithm": qarapp.SIGNATURE_ALGORITHM,
+        "algorithm": algorithm,
         "keyId": qarapp.key_id(public_der),
         "publicKey": base64.b64encode(public_der).decode("ascii"),
         "signer": signer,
@@ -79,10 +89,13 @@ def signature_block(signer: str, public_der: bytes, value_der: bytes) -> dict:
 
 
 def attach(index: dict, signer: str, public_der: bytes, value_der: bytes) -> dict:
+    """Puts a signature made over the index as it is into its `signature` block, after checking it.
+    The algorithm is the key's: ES384 for P-384, ML-DSA-87."""
     index = {key: value for key, value in index.items() if key != "signature"}
-    if not qarapp.verify_signature_value(public_der, index_digest(index), value_der):
+    algorithm = qarapp.algorithm_of_public_key(public_der)
+    if not qarapp.verify_signature_value(algorithm, public_der, index_signing_input(index), value_der):
         raise IndexFailure("the signature does not match the index digest (did the index change?)")
-    index["signature"] = signature_block(signer, public_der, value_der)
+    index["signature"] = signature_block(signer, public_der, value_der, algorithm)
     return index
 
 
@@ -173,8 +186,9 @@ def verify_index(index: dict, trusted, packages_dir: Path | None, require_signat
         if require_signature:
             raise IndexFailure("the index is not signed")
         return f"ok {len(entries)} adaptations, release {index['release']}, unsigned"
-    if block.get("algorithm") != qarapp.SIGNATURE_ALGORITHM:
-        raise IndexFailure(f"unsupported signature algorithm '{block.get('algorithm')}'")
+    algorithm = block.get("algorithm")
+    if algorithm not in qarapp.ACCEPTED_ALGORITHMS:
+        raise IndexFailure(f"unsupported signature algorithm '{algorithm}' (QAROS verifies {', '.join(qarapp.ACCEPTED_ALGORITHMS)})")
     public_der = base64.b64decode(block.get("publicKey", ""), validate=True)
     if qarapp.key_id(public_der) != block.get("keyId"):
         raise IndexFailure("the signature's key id does not match its public key")
@@ -183,8 +197,8 @@ def verify_index(index: dict, trusted, packages_dir: Path | None, require_signat
         if not names or names[0] != block.get("signer"):
             raise IndexFailure(f"signed by '{block.get('signer')}' with key {block.get('keyId')}, which is not trusted")
     value = base64.b64decode(block.get("value", ""), validate=True)
-    if not qarapp.verify_signature_value(public_der, index_digest(index), value):
-        raise IndexFailure("the index signature does not verify: the index was changed")
+    if not qarapp.verify_signature_value(algorithm, public_der, index_signing_input(index), value):
+        raise IndexFailure(f"the index signature does not verify: the index was changed, or the key is not a {algorithm} key")
     state = f"signed by {block.get('signer')}" if trusted is not None else f"signature valid, claims signer '{block.get('signer')}' (no trusted key given)"
     return f"ok {len(entries)} adaptations, release {index['release']}, {state}"
 
@@ -203,9 +217,9 @@ def _main(argv: list[str]) -> int:
     build.add_argument("--out", type=Path, required=True, help=f"index file to write ({INDEX_NAME})")
     build.add_argument("--config", type=Path, default=ROOT / "release.json", help="repository and minQarosVersion (release.json)")
     build.add_argument("--public-key", type=Path, help="public half of the signing key (PEM): packages and index are verified against it")
-    build.add_argument("--key-vault", help="Azure Key Vault holding the signing key: sign the index")
-    build.add_argument("--key-name", default="qaros-release", help="key name in --key-vault (default: qaros-release)")
-    build.add_argument("--private-key", type=Path, help="local PEM private key instead of Key Vault (test runs only)")
+    build.add_argument("--key-vault", help="Azure Key Vault holding the signing key (EC P-384): sign the index (ES384)")
+    build.add_argument("--key-name", default="qaros-release-p384", help="key name in --key-vault (default: qaros-release-p384, EC P-384)")
+    build.add_argument("--private-key", type=Path, help="local PEM private key (P-384 or ML-DSA-87) instead of Key Vault (test runs only)")
     build.add_argument("--signer", default=qarapp.DEFAULT_SIGNER)
 
     digest = commands.add_parser("digest", help="print the base64 digest a key vault signs")
@@ -214,7 +228,7 @@ def _main(argv: list[str]) -> int:
     attach_ = commands.add_parser("attach", help="attach a detached signature made over the digest")
     attach_.add_argument("index", type=Path)
     attach_.add_argument("--public-key", type=Path, required=True)
-    attach_.add_argument("--signature-file", type=Path, required=True, help="base64 signature (raw r||s or DER)")
+    attach_.add_argument("--signature-file", type=Path, required=True, help="base64 ES384 signature (raw r||s or DER)")
     attach_.add_argument("--signer", default=qarapp.DEFAULT_SIGNER)
 
     verify = commands.add_parser("verify", help="check the index (and the packages it names)")
@@ -243,7 +257,7 @@ def _main(argv: list[str]) -> int:
         trusted = [(args.signer, public_der)] if public_der is not None else None
         index = build_index(args.packages, args.release, load_config(args.config), trusted)
         if sign is not None:
-            index = attach(index, args.signer, public_der, sign(index_digest(index)))
+            index = attach(index, args.signer, public_der, sign(index_signing_input(index)))
         write_index(args.out, index)
         print(verify_index(index, trusted, args.packages, sign is not None))
     elif args.command == "digest":

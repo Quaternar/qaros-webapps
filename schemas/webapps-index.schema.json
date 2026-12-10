@@ -116,14 +116,15 @@
           "pattern": "^[0-9a-f]{64}$"
         },
         "publicKey": {
-          "description": "Base64 DER SubjectPublicKeyInfo (ECDSA P-256).",
+          "description": "Base64 DER SubjectPublicKeyInfo (ECDSA P-384 for ES384, ML-DSA-87).",
           "type": "string"
         },
         "algorithm": {
-          "const": "ECDSA-P256-SHA256"
+          "description": "ES384 (ECDSA P-384 / SHA-384, the release algorithm) or ML-DSA-87.",
+          "enum": ["ES384", "ML-DSA-87"]
         },
         "value": {
-          "description": "Base64 DER ECDSA signature.",
+          "description": "Base64 signature (DER for ES384).",
           "type": "string"
         }
       },
