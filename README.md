@@ -180,6 +180,11 @@ qaros branch, so a change that needs a kit change is checked against it before e
 Otherwise CI checks out the tag `v<minQarosVersion>` of `release.json`, or the default branch
 while that tag does not exist yet (`scripts/ci.py kit-ref` says which).
 
+Signing and verifying (ES384, ML-DSA-87) need the Python packages in `scripts/requirements.txt`
+(`cryptography` 47 or newer); CI installs them into a virtual environment. Locally:
+`python -m venv .venv`, then `.venv/bin/pip install -r scripts/requirements.txt` (on Windows
+`.venv\Scripts\pip`), and run the scripts with that Python.
+
 ```
 git clone https://github.com/Quaternar/qaros .qaros      the kit, where the scripts look by default
 python -I scripts/ci.py check                            everything CI checks (the lines below)
